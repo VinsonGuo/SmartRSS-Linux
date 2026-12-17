@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: MIT
+#
+# Static checks for packaging scripts, templates and workflows.
+
+name: Lint
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install lint tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            appstream desktop-file-utils python3-yaml shellcheck
+
+      - name: Shellcheck packaging scripts
+        run: |
+          shellcheck install.sh packaging/AppRun packaging/smartrss-flatpak.sh tools/*.sh
+
+      - name: Syntax-check Node tools
+        run: |
+          for f in tools/*.mjs; do node --check "$f"; done
+
+      - name: Validate rendered desktop entry and metainfo
+        run: |
+          set -euo pipefail
+          tools/render-metadata.sh /tmp/meta 0.0.0 2026-01-01 smartrss
+          desktop-file-validate /tmp/meta/com.vinsonguo.flutter_rss_reader.desktop
+          appstreamcli validate --no-net /tmp/meta/com.vinsonguo.flutter_rss_reader.metainfo.xml
+
+      - name: Parse workflow and manifest YAML
+        run: |
+          python3 - <<'PY'
+          import glob, yaml
+          for path in sorted(glob.glob(".github/workflows/*.yml")):
+              yaml.safe_load(open(path))
+              print(f"ok {path}")
+          # The manifest template keeps @PLACEHOLDER@ tokens; it must still parse.
+          yaml.safe_load(open("flatpak/com.vinsonguo.flutter_rss_reader.flatpak.yml.in"))
+          print("ok flatpak manifest template")
+          PY

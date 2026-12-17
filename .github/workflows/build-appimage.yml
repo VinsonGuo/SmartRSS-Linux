@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: MIT
+#
+# Build the SmartRSS Linux AppImage whenever a release is published (and on
+# manual dispatch): download that release's bundle.zip, repackage it
+# unchanged into an AppDir, attach the AppImage (+ Gear Lever .zsync) to
+# the release, attest provenance, and verify the uploaded assets.
+#
+# See docs/flatpak.md for the Flatpak sibling workflow and PACKAGING notes
+# in the repository README.
+
+name: Package Linux AppImage
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream release tag to package (empty = latest release)'
+        type: string
+        default: ''
+      force:
+        description: 'Rebuild and replace the AppImage asset even if present'
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: package-appimage
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      should_build: ${{ steps.resolve.outputs.should_build }}
+      upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
+    steps:
+      - name: Decide what to build
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "release" ]; then
+            upstream_tag="$RELEASE_TAG_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            upstream_tag="$INPUT_TAG"
+          else
+            upstream_tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
+          fi
+
+          if ! gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${upstream_tag}" >/dev/null 2>&1; then
+            echo "::error::release ${upstream_tag} not found in ${GITHUB_REPOSITORY}"
+            exit 1
+          fi
+
+          should_build=true
+          if [ "$INPUT_FORCE" != "true" ] && gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${upstream_tag}" \
+              --jq '.assets[].name' | grep -q '\.AppImage$'; then
+            should_build=false
+          fi
+
+          {
+            echo "upstream_tag=$upstream_tag"
+            echo "should_build=$should_build"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag=$upstream_tag should_build=$should_build"
+
+  build:
+    name: Build AppImage
+    needs: resolve
+    if: needs.resolve.outputs.should_build == 'true'
+    # Oldest supported Ubuntu: the bundled library closure must stay
+    # compatible with the glibc >= 2.34 floor.
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils desktop-file-utils appstream imagemagick jq \
+            libayatana-appindicator3-1 libdbusmenu-glib4 libegl1 libgles2 libgl1 \
+            libgtk-3-0 libjson-glib-1.0-0 libpulse0 squashfs-tools unzip \
+            x11-utils xvfb zsync
+
+      - name: Build AppImage
+        env:
+          SMARTRSS_REPO: ${{ github.repository }}
+          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: tools/build-appimage.sh "$UPSTREAM_TAG"
+
+      - name: Assert artifact
+        run: |
+          set -euo pipefail
+          appimage="$(ls dist/SmartRSS-*-x86_64.AppImage)"
+          upd_info="$(jq -r .upd_info dist/build-info.json)"
+          node tools/assert-appimage.mjs "$appimage" "$upd_info"
+          appstreamcli validate --no-net dist/com.vinsonguo.flutter_rss_reader.metainfo.xml
+
+      - name: Smoke test on the build runner
+        run: |
+          set -euo pipefail
+          appimage="$(ls dist/SmartRSS-*-x86_64.AppImage)"
+          xvfb-run -a tools/smoke-test-appimage.sh "$appimage"
+
+      - name: Pack artifact
+        run: tar -cf appimage-dist.tar dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: appimage-dist
+          path: appimage-dist.tar
+          if-no-files-found: error
+
+  smoke:
+    name: Smoke test (minimal image)
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: appimage-dist
+
+      - name: Install smoke-test tools
+        # No system GTK stack: the AppImage bundles its library closure.
+        # Mesa GL is installed because the EGL vendor driver is host-provided.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgles2 libgl1 x11-utils xvfb
+
+      - name: Smoke test extracted AppImage
+        run: |
+          set -euo pipefail
+          tar -xf appimage-dist.tar
+          appimage="$(ls dist/SmartRSS-*-x86_64.AppImage)"
+          xvfb-run -a tools/smoke-test-appimage.sh "$appimage"
+
+  publish:
+    name: Attach AppImage to the release
+    needs: [resolve, smoke]
+    if: needs.smoke.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: appimage-dist
+
+      - name: Upload assets to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          tar -xf appimage-dist.tar
+          gh release upload "$RELEASE_TAG" \
+            dist/SmartRSS-*-x86_64.AppImage \
+            dist/SmartRSS-*-x86_64.AppImage.zsync \
+            dist/smartrss.png \
+            dist/com.vinsonguo.flutter_rss_reader.metainfo.xml \
+            dist/SHA256SUMS \
+            --clobber
+
+      - name: Attest provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: dist/SmartRSS-*-x86_64.AppImage
+
+      - name: Verify uploaded assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p verify
+          gh release download "$RELEASE_TAG" --dir verify \
+            --pattern 'SmartRSS-*-x86_64.AppImage' \
+            --pattern 'SmartRSS-*-x86_64.AppImage.zsync' \
+            --pattern 'SHA256SUMS'
+          (cd verify && sha256sum -c SHA256SUMS)

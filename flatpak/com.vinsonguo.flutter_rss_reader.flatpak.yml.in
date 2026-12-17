@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: MIT
+#
+# Flatpak manifest template for SmartRSS. Rendered by tools/build-flatpak.sh
+# with the upstream bundle URL/SHA-256 and the resolved Freedesktop runtime;
+# the rendered manifest is not committed.
+#
+# The app-id is the upstream GtkApplication id baked into the binary
+# (com.vinsonguo.flutter_rss_reader). It is also the desktop-entry basename,
+# which is what makes the Wayland window icon/dock grouping work. Do not
+# rename it.
+
+id: com.vinsonguo.flutter_rss_reader
+runtime: org.freedesktop.Platform
+runtime-version: '@RUNTIME_VERSION@'
+sdk: org.freedesktop.Sdk
+command: smartrss-flatpak
+separate-locales: false
+
+finish-args:
+  # Feed sync and AI provider API calls.
+  - --share=network
+  # Wayland (native), X11 fallback, shared memory and audio for TTS/podcasts.
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  # GPU rendering (Flutter Impeller/OpenGL) and hardware media decoding.
+  - --device=dri
+  # System tray (tray_manager/libayatana-appindicator over StatusNotifier).
+  # The sandbox PID is 2, so the owned name is fixed.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.freedesktop.StatusNotifierItem-2-1
+
+modules:
+  # The Freedesktop runtime lacks libayatana-appindicator3 and
+  # libdbusmenu-glib, which the upstream tray plugin links against
+  # (DT_NEEDED), so the app cannot start without them. Build both from
+  # pinned sources; intltool is vendored because libdbusmenu's autotools
+  # setup needs its aclocal macros and the SDK does not ship them.
+  - name: intltool
+    buildsystem: simple
+    build-commands:
+      - ./configure --prefix=/app
+      - make -j$FLATPAK_BUILDER_MAKE_JOBS
+      - make install
+    sources:
+      - type: archive
+        url: https://launchpad.net/intltool/trunk/0.51.0/+download/intltool-0.51.0.tar.gz
+        sha256: 67c74d94196b153b774ab9f89b2fa6c6ba79352407037c8c14d5aeb334e959cd
+
+  - name: libdbusmenu-glib
+    # Simple buildsystem on purpose: upstream's autogen.sh needs
+    # gnome-common (absent from the SDK). Drive autoreconf directly and stub
+    # GTK_DOC_CHECK + gtk-doc.make (docs are disabled anyway).
+    buildsystem: simple
+    build-options:
+      append-path: /app/bin
+    build-commands:
+      - mkdir -p aclocal-stub
+      - printf 'AC_DEFUN([GTK_DOC_CHECK],[AM_CONDITIONAL([ENABLE_GTK_DOC],[false])])\n' > aclocal-stub/gtk-doc-stub.m4
+      - printf 'EXTRA_DIST =\n' > gtk-doc.make
+      # HAVE_VALGRIND's AM_CONDITIONAL is nested inside AS_IF, which modern
+      # automake rejects ("conditional was never defined"). Hoist it out.
+      - |
+        python3 - <<'PYEOF'
+        import pathlib
+        p = pathlib.Path("configure.ac")
+        s = p.read_text()
+        cond = 'AM_CONDITIONAL([HAVE_VALGRIND], [test "x$have_valgrind" = "xyes"])'
+        assert cond in s
+        s = s.replace(cond + "\n", "", 1)
+        anchor = "PKG_CHECK_MODULES(DBUSMENUTESTSVALGRIND, valgrind, have_valgrind=yes, have_valgrind=no)\n])"
+        assert anchor in s
+        s = s.replace(anchor, anchor + "\n" + cond, 1)
+        p.write_text(s)
+        PYEOF
+      - ACLOCAL_PATH=/app/share/aclocal:$PWD/aclocal-stub autoreconf -fi
+      - CFLAGS='-DGLIB_DISABLE_DEPRECATION_WARNINGS' ./configure --prefix=/app --with-gtk=3 --disable-vala --disable-tests --disable-introspection --disable-benchmarks --disable-dumper
+      - make -j$FLATPAK_BUILDER_MAKE_JOBS
+      - make install
+    sources:
+      - type: git
+        url: https://github.com/Happy-Ferret/libdbusmenu.git
+        commit: 4d03141aea4e2ad0f04ab73cf1d4f4bcc4a19f6c
+
+  - name: libayatana-indicator
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DENABLE_TESTS=OFF
+      - -DENABLE_IDO=OFF
+      # Pin lib/ (CI CMake otherwise picks lib64/, whose pkgconfig dir the
+      # next module does not search).
+      - -DCMAKE_INSTALL_LIBDIR=lib
+    sources:
+      - type: archive
+        url: https://github.com/AyatanaIndicators/libayatana-indicator/archive/refs/tags/0.9.5.tar.gz
+        sha256: 73d71c908b803f12e4a5ecd8392511b58afbdd0c82ad7909611a17bb7847c5c8
+
+  - name: libayatana-appindicator
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DENABLE_GTKDOC=OFF
+      - -DENABLE_BINDINGS_VALA=OFF
+      - -DENABLE_BINDINGS_MONO=OFF
+      - -DENABLE_TESTS=OFF
+      - -DCMAKE_INSTALL_LIBDIR=lib
+    sources:
+      - type: archive
+        url: https://github.com/AyatanaIndicators/libayatana-appindicator/archive/refs/tags/0.5.93.tar.gz
+        sha256: cbefed7a918a227bf71286246e237fcd3a9c8499b3eaac4897811a869409edf0
+
+  - name: smartrss
+    buildsystem: simple
+    build-commands:
+      # Clean up the build-only intltool vendored for libdbusmenu.
+      - rm -rf /app/bin/intltoolize /app/bin/intltool-update /app/bin/intltool-extract /app/bin/intltool-merge /app/bin/intltool-prepare /app/bin/intltool-check /app/share/intltool /app/share/aclocal/intltool.m4
+
+      # Install the upstream bundle verbatim under /app/smartrss. The binary
+      # resolves lib/ and data/flutter_assets/ relative to its own path.
+      - install -d /app/smartrss
+      - cp -a bundle/. /app/smartrss/
+      - chmod +x /app/smartrss/smartrss
+      # The binary loads assets/images/icon.png relative to cwd; bridge the
+      # bundle layout (data/flutter_assets/assets/) like the AppImage does.
+      - ln -s data/flutter_assets/assets /app/smartrss/assets
+
+      # Entry point, desktop entry, metainfo, icons.
+      - install -Dm755 packaging/smartrss-flatpak.sh /app/bin/smartrss-flatpak
+      - install -Dm644 metadata/com.vinsonguo.flutter_rss_reader.desktop /app/share/applications/com.vinsonguo.flutter_rss_reader.desktop
+      - install -Dm644 metadata/com.vinsonguo.flutter_rss_reader.metainfo.xml /app/share/metainfo/com.vinsonguo.flutter_rss_reader.metainfo.xml
+      - install -Dm644 packaging/icons/hicolor/512x512/apps/com.vinsonguo.flutter_rss_reader.png /app/share/icons/hicolor/512x512/apps/com.vinsonguo.flutter_rss_reader.png
+      - install -Dm644 packaging/icons/hicolor/256x256/apps/com.vinsonguo.flutter_rss_reader.png /app/share/icons/hicolor/256x256/apps/com.vinsonguo.flutter_rss_reader.png
+      - install -Dm644 packaging/icons/hicolor/128x128/apps/com.vinsonguo.flutter_rss_reader.png /app/share/icons/hicolor/128x128/apps/com.vinsonguo.flutter_rss_reader.png
+      - install -Dm644 packaging/icons/hicolor/64x64/apps/com.vinsonguo.flutter_rss_reader.png /app/share/icons/hicolor/64x64/apps/com.vinsonguo.flutter_rss_reader.png
+      - install -Dm644 packaging/icons/hicolor/48x48/apps/com.vinsonguo.flutter_rss_reader.png /app/share/icons/hicolor/48x48/apps/com.vinsonguo.flutter_rss_reader.png
+      - install -Dm644 packaging/icons/hicolor/32x32/apps/com.vinsonguo.flutter_rss_reader.png /app/share/icons/hicolor/32x32/apps/com.vinsonguo.flutter_rss_reader.png
+
+      # Attribution travels with the app: redistribution notice in the
+      # standard Flatpak license location and next to the binary.
+      - install -Dm644 NOTICE /app/share/licenses/com.vinsonguo.flutter_rss_reader/NOTICE
+      - install -Dm644 NOTICE /app/smartrss/NOTICE
+
+      # NOTE: tools/assert-flatpak.mjs validates this tree on the host after
+      # flatpak-builder finishes (the Freedesktop SDK ships no Node.js).
+
+    sources:
+      # Packaging payload staged by tools/build-flatpak.sh next to the
+      # rendered manifest (../packaging, ../metadata, ../NOTICE relative to
+      # the manifest file).
+      - type: dir
+        path: ../packaging
+        dest: packaging
+      - type: dir
+        path: ../metadata
+        dest: metadata
+      - type: file
+        path: ../NOTICE
+
+      # The upstream prebuilt bundle for this exact release tag, pinned by
+      # the SHA-256 recorded in build-info.json.
+      - type: archive
+        url: '@BUNDLE_URL@'
+        sha256: '@BUNDLE_SHA256@'
+        strip-components: 0

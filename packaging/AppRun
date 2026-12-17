@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# AppImage entry point. The Flutter binary resolves its assets relative to
+# its own location (RUNPATH $ORIGIN/lib, data/flutter_assets/), so it must be
+# executed in place; cd'ing to the AppDir also makes the binary's relative
+# assets/images/icon.png lookup succeed via the `assets` symlink staged by
+# the build (bundle layout has it under data/flutter_assets/assets/).
+
+set -eu
+
+HERE="$(dirname "$(readlink -f "$0")")"
+cd "$HERE"
+# Bundled libraries in lib/ (build-host closure staged by
+# tools/build-appimage.sh) must win for transitive dependencies too.
+LD_LIBRARY_PATH="$HERE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH
+exec "$HERE/smartrss" "$@"

@@ -15,6 +15,24 @@ This is the download repository for the Linux version of SmartRSS
 4. ./smartrss
 
 
+### Linux AppImage and Flatpak
+
+Each release also includes ready-to-run Linux packages built from the same
+`bundle.zip`:
+
+- **AppImage** (`SmartRSS-<version>-x86_64.AppImage`): download, `chmod +x`,
+  and run — or install it with [Gear Lever](https://github.com/mijorus/gearlever)
+  for automatic delta updates.
+- **Flatpak** (`SmartRSS-<version>-x86_64.flatpak`): `flatpak install <file>`,
+  or add the signed repository described in `docs/flatpak.md`.
+
+Both register the desktop entry as `com.vinsonguo.flutter_rss_reader.desktop`
+(matching the app's built-in application-id), so the Wayland window icon and
+dock grouping work out of the box. The AppImage reuses
+`~/.local/share/com.vinsonguo.flutter_rss_reader/`; migrate that directory
+into `~/.var/app/com.vinsonguo.flutter_rss_reader/data/` for the Flatpak.
+
+
 ## Font issues
 
 If you experience text rendering issues with Chinese, Korean, or other languages, please follow these steps to fix them:
