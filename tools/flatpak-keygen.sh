@@ -4,7 +4,7 @@
 # Generate the dedicated Flatpak repository signing key and print the values
 # that must be stored as GitHub Actions secrets. Run this on a trusted
 # machine, then delete the generated private-key file after adding the
-# secret. Adapted from nichu42/wire-desktop-linux.
+# secret. Adapted from the wire-desktop-linux packaging project.
 #
 # The CI signing key is intentionally passphrase-less: flatpak build-export
 # and build-update-repo cannot prompt for a passphrase in the publish job.

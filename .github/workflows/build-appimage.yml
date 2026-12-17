@@ -1,86 +1,69 @@
 # SPDX-License-Identifier: MIT
 #
-# Build the SmartRSS Linux AppImage whenever a release is published (and on
-# manual dispatch): download that release's bundle.zip, repackage it
-# unchanged into an AppDir, attach the AppImage (+ Gear Lever .zsync) to
-# the release, attest provenance, and verify the uploaded assets.
-#
-# See docs/flatpak.md for the Flatpak sibling workflow and PACKAGING notes
-# in the repository README.
+# Reusable pipeline: build the SmartRSS Linux AppImage from a release's
+# bundle.zip and attach it (with Gear Lever .zsync deltas) to that release.
+# Invoked by package-release.yml, which resolves the target once.
+# See PACKAGING.md.
 
-name: Package Linux AppImage
+name: Build Linux AppImage
 
 on:
-  release:
-    types: [published]
-  workflow_dispatch:
+  workflow_call:
     inputs:
       tag:
-        description: 'Upstream release tag to package (empty = latest release)'
+        description: 'Release tag to package (already resolved)'
         type: string
-        default: ''
-      force:
-        description: 'Rebuild and replace the AppImage asset even if present'
+        required: true
+      release_tag:
+        description: 'Release to attach assets to (already resolved)'
+        type: string
+        required: true
+      publish:
+        description: 'Attach assets to the release (false = canary)'
         type: boolean
-        default: false
+        required: false
+        default: true
 
-permissions: {}
+# No top-level permissions here: the caller grants the maximum and each
+# job below narrows it (read-only builds, write-only publish).
 
 concurrency:
   group: package-appimage
   cancel-in-progress: false
 
 jobs:
-  resolve:
-    name: Resolve release
+  context:
+    name: Resolve packaging target
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
-      should_build: ${{ steps.resolve.outputs.should_build }}
-      upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
+      upstream_tag: ${{ steps.context.outputs.upstream_tag }}
+      version: ${{ steps.context.outputs.version }}
+      release_tag: ${{ steps.context.outputs.release_tag }}
     steps:
-      - name: Decide what to build
-        id: resolve
+      - name: Use the caller's resolved target
+        id: context
         env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
           INPUT_TAG: ${{ inputs.tag }}
-          INPUT_FORCE: ${{ inputs.force }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "release" ]; then
-            upstream_tag="$RELEASE_TAG_NAME"
-          elif [ -n "$INPUT_TAG" ]; then
-            upstream_tag="$INPUT_TAG"
-          else
-            upstream_tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
-          fi
-
-          if ! gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${upstream_tag}" >/dev/null 2>&1; then
-            echo "::error::release ${upstream_tag} not found in ${GITHUB_REPOSITORY}"
+          if [ -z "$INPUT_TAG" ] || [ -z "$INPUT_RELEASE_TAG" ]; then
+            echo "::error::workflow_call inputs tag/release_tag are required"
             exit 1
           fi
-
-          should_build=true
-          if [ "$INPUT_FORCE" != "true" ] && gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${upstream_tag}" \
-              --jq '.assets[].name' | grep -q '\.AppImage$'; then
-            should_build=false
-          fi
-
           {
-            echo "upstream_tag=$upstream_tag"
-            echo "should_build=$should_build"
+            echo "upstream_tag=$INPUT_TAG"
+            echo "version=$INPUT_TAG"
+            echo "release_tag=$INPUT_RELEASE_TAG"
           } >> "$GITHUB_OUTPUT"
-          echo "tag=$upstream_tag should_build=$should_build"
 
   build:
     name: Build AppImage
-    needs: resolve
-    if: needs.resolve.outputs.should_build == 'true'
-    # Oldest supported Ubuntu: the bundled library closure must stay
-    # compatible with the glibc >= 2.34 floor.
+    needs: context
+    # Build on the oldest supported Ubuntu so the bundled library closure
+    # stays compatible with the glibc >= 2.34 floor (see build script).
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -101,7 +84,8 @@ jobs:
       - name: Build AppImage
         env:
           SMARTRSS_REPO: ${{ github.repository }}
-          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          SMARTRSS_PACKAGING_NOTE: "This is the official Linux packaging of SmartRSS, built by GitHub Actions from this repository's release bundle. The application binary is unchanged. SmartRSS is a trademark of its author."
+          UPSTREAM_TAG: ${{ needs.context.outputs.upstream_tag }}
         run: tools/build-appimage.sh "$UPSTREAM_TAG"
 
       - name: Assert artifact
@@ -144,7 +128,8 @@ jobs:
 
       - name: Install smoke-test tools
         # No system GTK stack: the AppImage bundles its library closure.
-        # Mesa GL is installed because the EGL vendor driver is host-provided.
+        # Mesa GL is installed because the EGL vendor driver is
+        # host-provided on any real desktop (see PACKAGING.md).
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -159,14 +144,15 @@ jobs:
 
   publish:
     name: Attach AppImage to the release
-    needs: [resolve, smoke]
-    if: needs.smoke.result == 'success'
+    needs: [context, smoke]
+    if: ${{ needs.smoke.result == 'success' && inputs.publish }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       attestations: write
       id-token: write
     env:
+      # No checkout in this job; GH_REPO lets gh find the repository.
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -176,7 +162,7 @@ jobs:
       - name: Upload assets to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ needs.context.outputs.release_tag }}
         run: |
           set -euo pipefail
           tar -xf appimage-dist.tar
@@ -196,7 +182,7 @@ jobs:
       - name: Verify uploaded assets
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ needs.context.outputs.release_tag }}
         run: |
           set -euo pipefail
           mkdir -p verify

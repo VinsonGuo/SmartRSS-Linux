@@ -7,30 +7,33 @@ This is the download repository for the Linux version of SmartRSS
 * [🍎 Download for iOS](https://apps.apple.com/app/smartrss-ai-rss-reader/id6749771900)
 * [🤖 Download for Android](https://play.google.com/store/apps/details?id=com.vinsonguo.flutter_rss_reader)
 
-## Run
+## Run (Linux)
+
+### AppImage (recommended)
+
+Download `SmartRSS-<version>-x86_64.AppImage` from the releases page,
+`chmod +x` it and run — or install it with
+[Gear Lever](https://github.com/mijorus/gearlever) for automatic delta
+updates.
+
+### Flatpak
+
+`flatpak install SmartRSS-<version>-x86_64.flatpak`, or add the signed
+repository described in `docs/flatpak.md` for `flatpak update` support.
+
+Both register the desktop entry as `com.vinsonguo.flutter_rss_reader.desktop`,
+matching the application-id built into the binary, so the Wayland window
+icon and dock grouping work out of the box. The AppImage reuses
+`~/.local/share/com.vinsonguo.flutter_rss_reader/`; for the Flatpak, copy
+that directory into
+`~/.var/app/com.vinsonguo.flutter_rss_reader/data/com.vinsonguo.flutter_rss_reader/`.
+
+### Raw bundle
 
 1. unzip the 'bundle.zip'
 2. open the terminial, and cd to the bundle folder
 3. chmod +x smartrss
 4. ./smartrss
-
-
-### Linux AppImage and Flatpak
-
-Each release also includes ready-to-run Linux packages built from the same
-`bundle.zip`:
-
-- **AppImage** (`SmartRSS-<version>-x86_64.AppImage`): download, `chmod +x`,
-  and run — or install it with [Gear Lever](https://github.com/mijorus/gearlever)
-  for automatic delta updates.
-- **Flatpak** (`SmartRSS-<version>-x86_64.flatpak`): `flatpak install <file>`,
-  or add the signed repository described in `docs/flatpak.md`.
-
-Both register the desktop entry as `com.vinsonguo.flutter_rss_reader.desktop`
-(matching the app's built-in application-id), so the Wayland window icon and
-dock grouping work out of the box. The AppImage reuses
-`~/.local/share/com.vinsonguo.flutter_rss_reader/`; migrate that directory
-into `~/.var/app/com.vinsonguo.flutter_rss_reader/data/` for the Flatpak.
 
 
 ## Font issues

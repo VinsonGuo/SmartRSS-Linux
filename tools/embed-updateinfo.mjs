@@ -4,7 +4,7 @@
 // appimagetool does not write AppImage update information, but its runtime
 // has a 1024-byte .upd_info section. Write the Gear Lever/AppImageUpdate
 // string in place without changing the file length, so the squashfs offset
-// and appended blockmap remain valid. Adapted from nichu42/wire-desktop-linux.
+// and appended blockmap remain valid. Adapted from the wire-desktop-linux packaging project.
 //
 // Usage: node tools/embed-updateinfo.mjs <AppImage> <update-info>
 

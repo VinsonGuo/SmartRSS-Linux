@@ -23,9 +23,15 @@ sed \
   "$ROOT/packaging/${DESKTOP_FILE}.in" \
   > "$OUT_DIR/${DESKTOP_FILE}"
 
+# Flavor paragraph: this fork renders the unofficial note; the upstream
+# packaging (same scripts, SMARTRSS_REPO=VinsonGuo/SmartRSS-Linux) sets
+# SMARTRSS_PACKAGING_NOTE to the official wording.
+PACKAGING_NOTE="${SMARTRSS_PACKAGING_NOTE:-This Linux package is an unofficial repackaging of the upstream prebuilt bundle (github.com/VinsonGuo/SmartRSS-Linux), built by a community fork. The application binary is unchanged. SmartRSS is a trademark of its author.}"
+
 sed \
   -e "s|@APP_VERSION@|${VERSION}|g" \
   -e "s|@RELEASE_DATE@|${DATE}|g" \
   -e "s|@BUGTRACKER_URL@|${BUGTRACKER_URL}|g" \
+  -e "s|@PACKAGING_NOTE@|${PACKAGING_NOTE}|g" \
   "$ROOT/packaging/${METAINFO_FILE}.in" \
   > "$OUT_DIR/${METAINFO_FILE}"

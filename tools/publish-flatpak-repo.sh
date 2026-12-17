@@ -3,7 +3,7 @@
 #
 # Export a flatpak-builder build directory into a signed OSTree repository,
 # refresh the static deltas and create a single-file bundle. Adapted from
-# nichu42/wire-desktop-linux.
+# the wire-desktop-linux packaging project.
 #
 # Usage:
 #   tools/publish-flatpak-repo.sh <build-dir> <repo-dir> <version> \

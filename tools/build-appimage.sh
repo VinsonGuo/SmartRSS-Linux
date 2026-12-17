@@ -102,9 +102,6 @@ done
 echo "build-appimage: bundled $EXTRA_COUNT dlopen'ed GL libraries into lib/"
 [ -e "$APPDIR/lib/libEGL.so.1" ] || echo "build-appimage: WARNING: libEGL.so.1 not bundled (install libegl1 on the build host)" >&2
 
-# Fail closed if upstream changed its icon without regenerating ours.
-check_icon_source "$APPDIR"
-
 # The binary loads assets/images/icon.png relative to cwd; the bundle keeps
 # it at data/flutter_assets/assets/images/icon.png. Bridge the gap.
 ln -s data/flutter_assets/assets "$APPDIR/assets"
@@ -122,9 +119,11 @@ install -Dm644 "$WORK_DIR/metadata/${METAINFO_FILE}" \
 # (e.g. desktop-file-not-found) abort the build. .metainfo.xml is the
 # current standard name and is what Gear Lever/GNOME Software read.
 
-# Committed hicolor icon set.
-mkdir -p "$APPDIR/usr/share/icons/hicolor"
-cp -a "$ROOT/packaging/icons/hicolor/." "$APPDIR/usr/share/icons/hicolor/"
+# Hicolor icons generated from the bundle's own icon.png (falls back to the
+# committed set in packaging/icons/ when ImageMagick is unavailable).
+"$ROOT/tools/generate-icons.sh" \
+  "$APPDIR/data/flutter_assets/assets/images/icon.png" \
+  "$APPDIR/usr/share/icons/hicolor"
 ln -s "usr/share/icons/hicolor/512x512/apps/${APP_ID}.png" "$APPDIR/.DirIcon"
 ln -s "usr/share/icons/hicolor/512x512/apps/${APP_ID}.png" "$APPDIR/${APP_ID}.png"
 
@@ -162,7 +161,7 @@ node "$ROOT/tools/embed-updateinfo.mjs" "$OUT_DIR/$ARTIFACT" "$UPD_INFO"
 zsyncmake -u "$ARTIFACT" -o "$OUT_DIR/${ARTIFACT}.zsync" "$OUT_DIR/$ARTIFACT"
 
 # Release-side assets.
-cp -a "$ROOT/packaging/icons/hicolor/512x512/apps/${APP_ID}.png" "$OUT_DIR/smartrss.png"
+cp -a "$APPDIR/usr/share/icons/hicolor/512x512/apps/${APP_ID}.png" "$OUT_DIR/smartrss.png"
 cp "$WORK_DIR/metadata/${METAINFO_FILE}" "$OUT_DIR/${METAINFO_FILE}"
 (
   cd "$OUT_DIR"

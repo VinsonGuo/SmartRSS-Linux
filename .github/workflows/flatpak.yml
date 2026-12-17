@@ -1,95 +1,75 @@
 # SPDX-License-Identifier: MIT
 #
-# Build the SmartRSS Linux Flatpak whenever a release is published (and on
-# manual dispatch), attach the single-file bundle to the release, and —
-# once the maintainer has enabled GitHub Pages (Actions source) and added
-# the FLATPAK_GPG_PRIVATE_KEY / FLATPAK_GPG_KEY_ID secrets (see
-# tools/flatpak-keygen.sh and docs/flatpak.md) — publish the signed OSTree
-# repository to GitHub Pages. Without those secrets the publish job skips
-# signing/Pages with a warning and only the bundle asset is attached.
+# Reusable pipeline: build the SmartRSS Linux Flatpak from a release's
+# bundle.zip, attach the single-file bundle to that release, and — once
+# the signing secrets exist (see PACKAGING.md) — publish the signed OSTree
+# repository to GitHub Pages. Invoked by package-release.yml.
+# See docs/flatpak.md for build/signing operations.
 
-name: Package Linux Flatpak
+name: Build Linux Flatpak
 
 on:
-  release:
-    types: [published]
-  workflow_dispatch:
+  workflow_call:
     inputs:
       tag:
-        description: 'Upstream release tag to package (empty = latest release)'
+        description: 'Release tag to package (already resolved)'
         type: string
-        default: ''
-      force:
-        description: 'Rebuild and replace the .flatpak asset even if present'
+        required: true
+      release_tag:
+        description: 'Release to attach the bundle to (already resolved)'
+        type: string
+        required: true
+      publish:
+        description: 'Attach bundle and publish repo (false = canary)'
         type: boolean
-        default: false
-  push:
-    paths:
-      - 'flatpak/**'
-      - 'packaging/**'
-      - 'tools/build-flatpak.sh'
-      - 'tools/publish-flatpak-repo.sh'
-      - 'tools/resolve-runtime.sh'
-      - 'tools/assert-flatpak.mjs'
-      - 'tools/smoke-test-flatpak.sh'
-      - '.github/workflows/flatpak.yml'
+        required: false
+        default: true
+    # Optional by design: until the maintainer adds these secrets, the
+    # publish job attaches the bundle only and skips signing/Pages.
+    secrets:
+      FLATPAK_GPG_PRIVATE_KEY:
+        required: false
+      FLATPAK_GPG_KEY_ID:
+        required: false
 
-permissions: {}
+# No top-level permissions here: the caller grants the maximum and each
+# job below narrows it (read-only builds, write-only publish).
 
 concurrency:
   group: package-flatpak
   cancel-in-progress: false
 
 jobs:
-  resolve:
-    name: Resolve release
+  context:
+    name: Resolve packaging target
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
-      should_build: ${{ steps.resolve.outputs.should_build }}
-      upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
+      upstream_tag: ${{ steps.context.outputs.upstream_tag }}
+      version: ${{ steps.context.outputs.version }}
+      release_tag: ${{ steps.context.outputs.release_tag }}
     steps:
-      - name: Decide what to build
-        id: resolve
+      - name: Use the caller's resolved target
+        id: context
         env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
           INPUT_TAG: ${{ inputs.tag }}
-          INPUT_FORCE: ${{ inputs.force }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "release" ]; then
-            upstream_tag="$RELEASE_TAG_NAME"
-          elif [ -n "$INPUT_TAG" ]; then
-            upstream_tag="$INPUT_TAG"
-          else
-            upstream_tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
-          fi
-
-          if ! gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${upstream_tag}" >/dev/null 2>&1; then
-            echo "::error::release ${upstream_tag} not found in ${GITHUB_REPOSITORY}"
+          if [ -z "$INPUT_TAG" ] || [ -z "$INPUT_RELEASE_TAG" ]; then
+            echo "::error::workflow_call inputs tag/release_tag are required"
             exit 1
           fi
-
-          should_build=true
-          if [ "$INPUT_FORCE" != "true" ] && [ "$EVENT_NAME" != "push" ] && \
-              gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${upstream_tag}" \
-              --jq '.assets[].name' | grep -q '\.flatpak$'; then
-            should_build=false
-          fi
-
           {
-            echo "upstream_tag=$upstream_tag"
-            echo "should_build=$should_build"
+            echo "upstream_tag=$INPUT_TAG"
+            echo "version=$INPUT_TAG"
+            echo "release_tag=$INPUT_RELEASE_TAG"
           } >> "$GITHUB_OUTPUT"
-          echo "tag=$upstream_tag should_build=$should_build"
 
   build:
     name: Build and smoke-test Flatpak
-    needs: resolve
-    if: needs.resolve.outputs.should_build == 'true'
+    needs: context
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -103,26 +83,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             appstream dbus-x11 desktop-file-utils elfutils flatpak \
-            flatpak-builder jq unzip x11-utils xvfb
+            flatpak-builder imagemagick jq unzip x11-utils xvfb
 
       - name: Build Flatpak
         env:
           SMARTRSS_REPO: ${{ github.repository }}
-          UPSTREAM_TAG: ${{ needs.resolve.outputs.upstream_tag }}
+          SMARTRSS_PACKAGING_NOTE: "This is the official Linux packaging of SmartRSS, built by GitHub Actions from this repository's release bundle. The application binary is unchanged. SmartRSS is a trademark of its author."
+          UPSTREAM_TAG: ${{ needs.context.outputs.upstream_tag }}
         run: tools/build-flatpak.sh "$UPSTREAM_TAG"
 
       - name: Validate desktop entry and metainfo
         env:
-          VERSION: ${{ needs.resolve.outputs.upstream_tag }}
+          VERSION: ${{ needs.context.outputs.version }}
         run: |
           set -euo pipefail
           tools/render-metadata.sh /tmp/meta "$VERSION" "$(date -u +%F)" smartrss-flatpak
-          desktop-file-validate /tmp/meta/com.vinsonguo.flutter_rss_reader.desktop
-          appstreamcli validate --no-net /tmp/meta/com.vinsonguo.flutter_rss_reader.metainfo.xml
+          desktop-file-validate "/tmp/meta/com.vinsonguo.flutter_rss_reader.desktop"
+          appstreamcli validate --no-net "/tmp/meta/com.vinsonguo.flutter_rss_reader.metainfo.xml"
 
       - name: Build unsigned test bundle and smoke-test it
         env:
-          VERSION: ${{ needs.resolve.outputs.upstream_tag }}
+          VERSION: ${{ needs.context.outputs.version }}
         run: |
           set -euo pipefail
           tools/publish-flatpak-repo.sh build/flatpak-work/build \
@@ -145,8 +126,8 @@ jobs:
 
   publish:
     name: Attach bundle and publish repository
-    needs: [resolve, build]
-    if: ${{ needs.build.result == 'success' && github.event_name != 'push' }}
+    needs: [context, build]
+    if: ${{ needs.build.result == 'success' && inputs.publish }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -155,6 +136,7 @@ jobs:
       attestations: write
     env:
       GH_REPO: ${{ github.repository }}
+      FLATPAK_RUNTIME_REPO: https://dl.flathub.org/repo/flathub.flatpakrepo
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -204,7 +186,7 @@ jobs:
 
       - name: Export signed repo (when configured) and bundle
         env:
-          VERSION: ${{ needs.resolve.outputs.upstream_tag }}
+          VERSION: ${{ needs.context.outputs.version }}
           FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
           GNUPGHOME: ${{ steps.gpg.outputs.gnupghome }}
           SIGNING: ${{ steps.cfg.outputs.enabled }}
@@ -213,8 +195,10 @@ jobs:
           tar -xf flatpak-build.tar
           repo_name="${GITHUB_REPOSITORY#*/}"
           pages_url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${repo_name}/flatpak"
-          export FLATPAK_REPO_URL="${pages_url}/repo/"
-          export FLATPAK_RUNTIME_REPO="https://dl.flathub.org/repo/flathub.flatpakrepo"
+          {
+            echo "PAGES_URL=$pages_url"
+            echo "FLATPAK_REPO_URL=${pages_url}/repo/"
+          } >> "$GITHUB_ENV"
           if [ "$SIGNING" = "true" ]; then
             tools/publish-flatpak-repo.sh build/flatpak-work/build \
               public/flatpak/repo "$VERSION" "$FLATPAK_GPG_KEY_ID" "$GNUPGHOME" dist
@@ -224,12 +208,11 @@ jobs:
           fi
           (cd dist && sha256sum "SmartRSS-${VERSION}-x86_64.flatpak" \
             > "SmartRSS-${VERSION}-x86_64.flatpak.sha256")
-          echo "PAGES_URL=$pages_url" >> "$GITHUB_ENV"
 
       - name: Assemble Pages site
         if: steps.cfg.outputs.enabled == 'true'
         env:
-          VERSION: ${{ needs.resolve.outputs.upstream_tag }}
+          VERSION: ${{ needs.context.outputs.version }}
           FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
           GNUPGHOME: ${{ steps.gpg.outputs.gnupghome }}
           FINGERPRINT: ${{ steps.gpg.outputs.fingerprint }}
@@ -246,7 +229,7 @@ jobs:
           Url=${FLATPAK_REPO_URL}
           Homepage=https://github.com/${GITHUB_REPOSITORY}
           Comment=SmartRSS Flatpak builds (app-id com.vinsonguo.flutter_rss_reader)
-          RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+          RuntimeRepo=${FLATPAK_RUNTIME_REPO}
           DefaultBranch=stable
           GPGKey=${gpg_key}
           EOF
@@ -283,8 +266,8 @@ jobs:
       - name: Attach bundle to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.resolve.outputs.upstream_tag }}
-          VERSION: ${{ needs.resolve.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ needs.context.outputs.release_tag }}
+          VERSION: ${{ needs.context.outputs.version }}
         run: |
           set -euo pipefail
           gh release upload "$RELEASE_TAG" \
@@ -310,12 +293,12 @@ jobs:
       - name: Verify deployed repository
         if: steps.cfg.outputs.enabled == 'true'
         env:
-          VERSION: ${{ needs.resolve.outputs.upstream_tag }}
+          VERSION: ${{ needs.context.outputs.version }}
         run: |
           set -euo pipefail
-          for attempt in $(seq 1 30); do
-            if curl -fsSL "${PAGES_URL}/build-info.json" 2>/dev/null \
-                | grep -q "\"upstream_tag\": \"$VERSION\""; then
+          for _ in $(seq 1 30); do
+            body="$(curl -fsSL "${PAGES_URL}/build-info.json" 2>/dev/null || true)"
+            if grep -q "\"upstream_tag\": \"$VERSION\"" <<<"$body"; then
               echo "deployed repository serves $VERSION"
               exit 0
             fi

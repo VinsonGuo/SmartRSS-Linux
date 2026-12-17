@@ -47,11 +47,11 @@ download_bundle "$TAG" "$WORK_DIR/bundle.zip"
 BUNDLE_SHA256="$(sha256sum "$WORK_DIR/bundle.zip" | awk '{print $1}')"
 echo "build-flatpak: bundle.zip sha256 $BUNDLE_SHA256"
 
-# Fail closed on icon drift (check against a scratch unpack).
-mkdir -p "$WORK_DIR/icon-check"
+# Extract this bundle's icon; the hicolor set is generated from it below
+# (host-side, before flatpak-builder — the SDK ships no ImageMagick).
+mkdir -p "$WORK_DIR/icon-src"
 unzip -q -o "$WORK_DIR/bundle.zip" 'bundle/data/flutter_assets/assets/images/icon.png' \
-  -d "$WORK_DIR/icon-check"
-check_icon_source "$WORK_DIR/icon-check/bundle"
+  -d "$WORK_DIR/icon-src"
 
 # Stage sources next to the rendered manifest: the template declares
 # ../packaging, ../metadata and ../NOTICE (relative to the manifest file)
@@ -59,6 +59,11 @@ check_icon_source "$WORK_DIR/icon-check/bundle"
 rm -rf "$WORK_DIR/flatpak-src" "$WORK_DIR/packaging" "$WORK_DIR/metadata"
 mkdir -p "$WORK_DIR/flatpak-src"
 cp -a "$ROOT/packaging" "$WORK_DIR/packaging"
+# Overwrite the staged committed icons with ones generated from this exact
+# bundle (fallback: committed set, with a warning from generate-icons).
+"$ROOT/tools/generate-icons.sh" \
+  "$WORK_DIR/icon-src/bundle/data/flutter_assets/assets/images/icon.png" \
+  "$WORK_DIR/packaging/icons/hicolor"
 cp "$ROOT/NOTICE" "$WORK_DIR/NOTICE"
 "$ROOT/tools/render-metadata.sh" "$WORK_DIR/metadata" "$VERSION" "$RELEASE_DATE" "smartrss-flatpak"
 

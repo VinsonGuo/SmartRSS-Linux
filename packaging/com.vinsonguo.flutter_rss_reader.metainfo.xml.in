@@ -21,11 +21,7 @@
       keys for providers such as OpenAI, Anthropic or Gemini. A built-in
       audio player read articles aloud and play podcasts.
     </p>
-    <p>
-      This Linux package is an unofficial repackaging of the upstream
-      prebuilt bundle (github.com/VinsonGuo/SmartRSS-Linux); the application
-      binary is unchanged. SmartRSS is a trademark of its author.
-    </p>
+    <p>@PACKAGING_NOTE@</p>
   </description>
   <launchable type="desktop-id">com.vinsonguo.flutter_rss_reader.desktop</launchable>
   <url type="homepage">https://vinsonguo.github.io/projects/smartrss/</url>
