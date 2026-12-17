@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>com.vinsonguo.flutter_rss_reader</id>
+  <name>SmartRSS</name>
+  <summary>AI-powered RSS reader</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <!-- The upstream binary is distributed without a license in its release
+       repository; it is repackaged here with the author's permission. -->
+  <project_license>LicenseRef-Proprietary</project_license>
+  <description>
+    <p>
+      SmartRSS reads RSS feeds from blogs, newsletters, YouTube, Reddit,
+      Mastodon, Bluesky and more, and syncs them across devices through
+      FreshRSS, Miniflux, Feedbin, BazQux or Google Reader-compatible
+      services.
+    </p>
+    <p>
+      Articles can be grouped and acted on with customizable AI actions —
+      summaries, translations and keyword extraction — using your own API
+      keys for providers such as OpenAI, Anthropic or Gemini. A built-in
+      audio player read articles aloud and play podcasts.
+    </p>
+    <p>@PACKAGING_NOTE@</p>
+  </description>
+  <launchable type="desktop-id">com.vinsonguo.flutter_rss_reader.desktop</launchable>
+  <url type="homepage">https://vinsonguo.github.io/projects/smartrss/</url>
+  <url type="bugtracker">@BUGTRACKER_URL@</url>
+  <developer id="com.vinsonguo">
+    <name>Vinson Guo</name>
+  </developer>
+  <categories>
+    <category>Network</category>
+    <category>Feed</category>
+  </categories>
+  <keywords>
+    <keyword>rss</keyword>
+    <keyword>feed</keyword>
+    <keyword>reader</keyword>
+    <keyword>sync</keyword>
+    <keyword>news</keyword>
+  </keywords>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/VinsonGuo/SmartRSS-Linux/main/screenshots/ScreenShot_2026-07-16_214954_022.png</image>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/VinsonGuo/SmartRSS-Linux/main/screenshots/ScreenShot_2026-07-16_215044_164.png</image>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/VinsonGuo/SmartRSS-Linux/main/screenshots/ScreenShot_2026-07-16_215059_867.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@APP_VERSION@" date="@RELEASE_DATE@"/>
+  </releases>
+</component>

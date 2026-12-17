@@ -1,0 +1,308 @@
+# SPDX-License-Identifier: MIT
+#
+# Reusable pipeline: build the SmartRSS Linux Flatpak from a release's
+# bundle.zip, attach the single-file bundle to that release, and — once
+# the signing secrets exist (see PACKAGING.md) — publish the signed OSTree
+# repository to GitHub Pages. Invoked by package-release.yml.
+# See docs/flatpak.md for build/signing operations.
+
+name: Build Linux Flatpak
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to package (already resolved)'
+        type: string
+        required: true
+      release_tag:
+        description: 'Release to attach the bundle to (already resolved)'
+        type: string
+        required: true
+      publish:
+        description: 'Attach bundle and publish repo (false = canary)'
+        type: boolean
+        required: false
+        default: true
+    # Optional by design: until the maintainer adds these secrets, the
+    # publish job attaches the bundle only and skips signing/Pages.
+    secrets:
+      FLATPAK_GPG_PRIVATE_KEY:
+        required: false
+      FLATPAK_GPG_KEY_ID:
+        required: false
+
+# No top-level permissions here: the caller grants the maximum and each
+# job below narrows it (read-only builds, write-only publish).
+
+concurrency:
+  group: package-flatpak
+  cancel-in-progress: false
+
+jobs:
+  context:
+    name: Resolve packaging target
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      upstream_tag: ${{ steps.context.outputs.upstream_tag }}
+      version: ${{ steps.context.outputs.version }}
+      release_tag: ${{ steps.context.outputs.release_tag }}
+    steps:
+      - name: Use the caller's resolved target
+        id: context
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$INPUT_TAG" ] || [ -z "$INPUT_RELEASE_TAG" ]; then
+            echo "::error::workflow_call inputs tag/release_tag are required"
+            exit 1
+          fi
+          {
+            echo "upstream_tag=$INPUT_TAG"
+            echo "version=$INPUT_TAG"
+            echo "release_tag=$INPUT_RELEASE_TAG"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build and smoke-test Flatpak
+    needs: context
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            appstream dbus-x11 desktop-file-utils elfutils flatpak \
+            flatpak-builder imagemagick jq unzip x11-utils xvfb
+
+      - name: Build Flatpak
+        env:
+          SMARTRSS_REPO: ${{ github.repository }}
+          SMARTRSS_PACKAGING_NOTE: "This is the official Linux packaging of SmartRSS, built by GitHub Actions from this repository's release bundle. The application binary is unchanged. SmartRSS is a trademark of its author."
+          UPSTREAM_TAG: ${{ needs.context.outputs.upstream_tag }}
+        run: tools/build-flatpak.sh "$UPSTREAM_TAG"
+
+      - name: Validate desktop entry and metainfo
+        env:
+          VERSION: ${{ needs.context.outputs.version }}
+        run: |
+          set -euo pipefail
+          tools/render-metadata.sh /tmp/meta "$VERSION" "$(date -u +%F)" smartrss-flatpak
+          desktop-file-validate "/tmp/meta/com.vinsonguo.flutter_rss_reader.desktop"
+          appstreamcli validate --no-net "/tmp/meta/com.vinsonguo.flutter_rss_reader.metainfo.xml"
+
+      - name: Build unsigned test bundle and smoke-test it
+        env:
+          VERSION: ${{ needs.context.outputs.version }}
+        run: |
+          set -euo pipefail
+          tools/publish-flatpak-repo.sh build/flatpak-work/build \
+            build/test-repo "$VERSION" - "" dist
+          dbus-run-session -- xvfb-run -a \
+            tools/smoke-test-flatpak.sh "dist/SmartRSS-${VERSION}-x86_64.flatpak"
+
+      - name: Pack artifact
+        run: |
+          tar -cf flatpak-build.tar \
+            build/flatpak-work/build \
+            dist/flatpak-build-info.json \
+            dist/com.vinsonguo.flutter_rss_reader.flatpak.yml
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: flatpak-build
+          path: flatpak-build.tar
+          if-no-files-found: error
+
+  publish:
+    name: Attach bundle and publish repository
+    needs: [context, build]
+    if: ${{ needs.build.result == 'success' && inputs.publish }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      attestations: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      FLATPAK_RUNTIME_REPO: https://dl.flathub.org/repo/flathub.flatpakrepo
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check signing key is configured
+        id: cfg
+        env:
+          SECRET: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -n "$SECRET" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::FLATPAK_GPG_PRIVATE_KEY secret not set; attaching the bundle only (see docs/flatpak.md to enable the signed repository)."
+          fi
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: flatpak-build
+
+      - name: Install publish tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak jq
+
+      - name: Import signing key
+        if: steps.cfg.outputs.enabled == 'true'
+        id: gpg
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+          FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+        run: |
+          set -euo pipefail
+          gnupghome="$RUNNER_TEMP/gnupg"
+          mkdir -p "$gnupghome"
+          chmod 700 "$gnupghome"
+          printf '%s' "$FLATPAK_GPG_PRIVATE_KEY" | base64 -d \
+            | gpg --homedir "$gnupghome" --batch --import
+          fingerprint="$(gpg --homedir "$gnupghome" --with-colons \
+            --fingerprint "$FLATPAK_GPG_KEY_ID" | awk -F: '/^fpr:/ {print $10; exit}')"
+          [ -n "$fingerprint" ] || { echo "signing key $FLATPAK_GPG_KEY_ID not found after import" >&2; exit 1; }
+          {
+            echo "gnupghome=$gnupghome"
+            echo "fingerprint=$fingerprint"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Export signed repo (when configured) and bundle
+        env:
+          VERSION: ${{ needs.context.outputs.version }}
+          FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+          GNUPGHOME: ${{ steps.gpg.outputs.gnupghome }}
+          SIGNING: ${{ steps.cfg.outputs.enabled }}
+        run: |
+          set -euo pipefail
+          tar -xf flatpak-build.tar
+          repo_name="${GITHUB_REPOSITORY#*/}"
+          pages_url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${repo_name}/flatpak"
+          {
+            echo "PAGES_URL=$pages_url"
+            echo "FLATPAK_REPO_URL=${pages_url}/repo/"
+          } >> "$GITHUB_ENV"
+          if [ "$SIGNING" = "true" ]; then
+            tools/publish-flatpak-repo.sh build/flatpak-work/build \
+              public/flatpak/repo "$VERSION" "$FLATPAK_GPG_KEY_ID" "$GNUPGHOME" dist
+          else
+            tools/publish-flatpak-repo.sh build/flatpak-work/build \
+              build/unsigned-repo "$VERSION" - "" dist
+          fi
+          (cd dist && sha256sum "SmartRSS-${VERSION}-x86_64.flatpak" \
+            > "SmartRSS-${VERSION}-x86_64.flatpak.sha256")
+
+      - name: Assemble Pages site
+        if: steps.cfg.outputs.enabled == 'true'
+        env:
+          VERSION: ${{ needs.context.outputs.version }}
+          FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+          GNUPGHOME: ${{ steps.gpg.outputs.gnupghome }}
+          FINGERPRINT: ${{ steps.gpg.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          touch public/.nojekyll
+          cp dist/com.vinsonguo.flutter_rss_reader.flatpak.yml \
+            public/flatpak/com.vinsonguo.flutter_rss_reader.flatpak.yml
+
+          gpg_key="$(gpg --homedir "$GNUPGHOME" --export "$FLATPAK_GPG_KEY_ID" | base64 -w0)"
+          cat > public/flatpak/smartrss-linux.flatpakrepo <<EOF
+          [Flatpak Repo]
+          Title=SmartRSS Linux
+          Url=${FLATPAK_REPO_URL}
+          Homepage=https://github.com/${GITHUB_REPOSITORY}
+          Comment=SmartRSS Flatpak builds (app-id com.vinsonguo.flutter_rss_reader)
+          RuntimeRepo=${FLATPAK_RUNTIME_REPO}
+          DefaultBranch=stable
+          GPGKey=${gpg_key}
+          EOF
+
+          cat > public/flatpak/index.html <<EOF
+          <!doctype html>
+          <html lang="en">
+          <meta charset="utf-8">
+          <title>SmartRSS Linux Flatpak</title>
+          <h1>SmartRSS Linux (Flatpak)</h1>
+          <pre>flatpak remote-add --user --if-not-exists smartrss-linux \\
+            ${PAGES_URL}/smartrss-linux.flatpakrepo
+          flatpak install --user smartrss-linux com.vinsonguo.flutter_rss_reader</pre>
+          <p>Single-file <code>.flatpak</code> bundles are attached to
+             <a href="https://github.com/${GITHUB_REPOSITORY}/releases">GitHub Releases</a>.
+             Verify the signing key fingerprint (in build-info.json) before installing.</p>
+          </html>
+          EOF
+
+          bundle_sha256="$(sha256sum "dist/SmartRSS-${VERSION}-x86_64.flatpak" | cut -d' ' -f1)"
+          jq \
+            --arg gpg "$FINGERPRINT" \
+            --arg bundle_sha256 "$bundle_sha256" \
+            '. + {gpg_key_fingerprint: $gpg, bundle_sha256: $bundle_sha256}' \
+            dist/flatpak-build-info.json > public/flatpak/build-info.json
+
+          site_bytes="$(du -sb public | cut -f1)"
+          echo "Pages payload: $((site_bytes / 1024 / 1024)) MiB"
+          if [ "$site_bytes" -gt $((900 * 1024 * 1024)) ]; then
+            echo "::error::Pages payload is over 900 MiB; the GitHub Pages limit is 1 GB"
+            exit 1
+          fi
+
+      - name: Attach bundle to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.context.outputs.release_tag }}
+          VERSION: ${{ needs.context.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" \
+            "dist/SmartRSS-${VERSION}-x86_64.flatpak" \
+            "dist/SmartRSS-${VERSION}-x86_64.flatpak.sha256" \
+            --clobber
+
+      - name: Attest bundle provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: dist/SmartRSS-*-x86_64.flatpak
+
+      - name: Deploy Pages
+        if: steps.cfg.outputs.enabled == 'true'
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: public
+
+      - name: Publish Pages
+        if: steps.cfg.outputs.enabled == 'true'
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+
+      - name: Verify deployed repository
+        if: steps.cfg.outputs.enabled == 'true'
+        env:
+          VERSION: ${{ needs.context.outputs.version }}
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 30); do
+            body="$(curl -fsSL "${PAGES_URL}/build-info.json" 2>/dev/null || true)"
+            if grep -q "\"upstream_tag\": \"$VERSION\"" <<<"$body"; then
+              echo "deployed repository serves $VERSION"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::deployed build-info.json does not show $VERSION after 5 minutes"
+          exit 1

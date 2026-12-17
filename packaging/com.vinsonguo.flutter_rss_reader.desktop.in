@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=SmartRSS
+GenericName=RSS Reader
+Comment=AI-powered RSS reader with sync across devices
+Exec=@EXEC@
+Icon=com.vinsonguo.flutter_rss_reader
+Terminal=false
+Categories=Network;Feed;
+Keywords=rss;feed;reader;sync;news;
+# The GtkApplication application-id baked into the upstream binary is
+# com.vinsonguo.flutter_rss_reader; Wayland compositors match the toplevel
+# app-id against this file's name, and X11 against StartupWMClass. Both must
+# stay exactly this value or the window gets the generic icon.
+StartupWMClass=com.vinsonguo.flutter_rss_reader
+Version=1.1

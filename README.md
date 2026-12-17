@@ -7,7 +7,28 @@ This is the download repository for the Linux version of SmartRSS
 * [🍎 Download for iOS](https://apps.apple.com/app/smartrss-ai-rss-reader/id6749771900)
 * [🤖 Download for Android](https://play.google.com/store/apps/details?id=com.vinsonguo.flutter_rss_reader)
 
-## Run
+## Run (Linux)
+
+### AppImage (recommended)
+
+Download `SmartRSS-<version>-x86_64.AppImage` from the releases page,
+`chmod +x` it and run — or install it with
+[Gear Lever](https://github.com/mijorus/gearlever) for automatic delta
+updates.
+
+### Flatpak
+
+`flatpak install SmartRSS-<version>-x86_64.flatpak`, or add the signed
+repository described in `docs/flatpak.md` for `flatpak update` support.
+
+Both register the desktop entry as `com.vinsonguo.flutter_rss_reader.desktop`,
+matching the application-id built into the binary, so the Wayland window
+icon and dock grouping work out of the box. The AppImage reuses
+`~/.local/share/com.vinsonguo.flutter_rss_reader/`; for the Flatpak, copy
+that directory into
+`~/.var/app/com.vinsonguo.flutter_rss_reader/data/com.vinsonguo.flutter_rss_reader/`.
+
+### Raw bundle
 
 1. unzip the 'bundle.zip'
 2. open the terminial, and cd to the bundle folder

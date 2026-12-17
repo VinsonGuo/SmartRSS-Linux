@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: MIT
+#
+# Linux packaging on release: a single entry point that runs whenever a
+# release is published (or manually dispatched). It resolves the release
+# tag once, decides per format whether packaging is needed (assets absent,
+# or force=true), then calls the reusable AppImage and Flatpak pipelines.
+# The Flatpak call is serialized after the AppImage call so the two never
+# race on the same release; it still runs if the AppImage pipeline fails.
+#
+# See PACKAGING.md for the maintainer overview.
+
+name: Package Linux release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to package (empty = latest release)'
+        type: string
+        default: ''
+      force:
+        description: 'Rebuild and replace assets even if already present'
+        type: boolean
+        default: false
+      publish:
+        description: 'Attach assets to the release (false = canary, build+smoke only)'
+        type: boolean
+        default: true
+      target:
+        description: 'Which format(s) to package'
+        type: choice
+        options: [all, appimage, flatpak]
+        default: all
+
+permissions: {}
+
+concurrency:
+  group: package-linux-release
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve release once
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
+      appimage_should_build: ${{ steps.resolve.outputs.appimage_should_build }}
+      flatpak_should_build: ${{ steps.resolve.outputs.flatpak_should_build }}
+    steps:
+      - name: Decide per-format builds for this release
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "release" ]; then
+            upstream_tag="$RELEASE_TAG_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            upstream_tag="$INPUT_TAG"
+          else
+            upstream_tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
+          fi
+
+          if ! gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${upstream_tag}" >/dev/null 2>&1; then
+            echo "::error::release ${upstream_tag} not found in ${GITHUB_REPOSITORY}"
+            exit 1
+          fi
+
+          base_assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${upstream_tag}" \
+            --jq '.assets[].name' 2>/dev/null || true)"
+          appimage_should_build=true
+          flatpak_should_build=true
+          if [ "$INPUT_FORCE" != "true" ]; then
+            if grep -q '\.AppImage$' <<<"$base_assets"; then
+              appimage_should_build=false
+            fi
+            if grep -q '\.flatpak$' <<<"$base_assets"; then
+              flatpak_should_build=false
+            fi
+          fi
+
+          {
+            echo "upstream_tag=$upstream_tag"
+            echo "appimage_should_build=$appimage_should_build"
+            echo "flatpak_should_build=$flatpak_should_build"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag=$upstream_tag appimage=$appimage_should_build flatpak=$flatpak_should_build"
+
+  appimage:
+    name: Package AppImage
+    needs: resolve
+    if: ${{ needs.resolve.outputs.appimage_should_build == 'true' && (github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'appimage') }}
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/build-appimage.yml
+    with:
+      tag: ${{ needs.resolve.outputs.upstream_tag }}
+      release_tag: ${{ needs.resolve.outputs.upstream_tag }}
+      publish: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+
+  flatpak:
+    name: Package Flatpak
+    needs: [resolve, appimage]
+    # Serialized after AppImage (see header), but runs regardless of its
+    # result — one format failing must not block the other.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.flatpak_should_build == 'true' && (github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'flatpak') }}
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+      attestations: write
+    secrets:
+      FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+      FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+    uses: ./.github/workflows/flatpak.yml
+    with:
+      tag: ${{ needs.resolve.outputs.upstream_tag }}
+      release_tag: ${{ needs.resolve.outputs.upstream_tag }}
+      publish: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
