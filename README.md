@@ -7,12 +7,73 @@ This is the download repository for the Linux version of SmartRSS
 * [🍎 Download for iOS](https://apps.apple.com/app/smartrss-ai-rss-reader/id6749771900)
 * [🤖 Download for Android](https://play.google.com/store/apps/details?id=com.vinsonguo.flutter_rss_reader)
 
-## Run
+## Installation & Run
 
-1. unzip the 'bundle.zip'
-2. open the terminial, and cd to the bundle folder
-3. chmod +x smartrss
-4. ./smartrss
+### Option 1: Flatpak (Recommended)
+
+The Flatpak bundle includes WPE WebKit and all required runtime libraries, so it works across Ubuntu, Fedora, Arch, SteamOS, and other distributions without manually installing system libraries.
+
+1. Make sure `flatpak` is installed and the Flathub remote is added (needed to fetch the GNOME Platform runtime):
+
+   ```bash
+   # Debian / Ubuntu
+   sudo apt install flatpak
+
+   # Arch Linux
+   # sudo pacman -S flatpak
+
+   # Add Flathub remote
+   flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+   ```
+
+2. Download `SmartRSS-linux-x86_64.flatpak` from [Releases](https://github.com/VinsonGuo/SmartRSS-Linux/releases), then install and run it:
+
+   ```bash
+   flatpak install --user SmartRSS-linux-x86_64.flatpak
+   flatpak run io.github.vinsonguo.SmartRSS
+   ```
+
+   To uninstall later:
+
+   ```bash
+   flatpak uninstall --user io.github.vinsonguo.SmartRSS
+   ```
+
+   > **WSL2 note:** If you are running inside WSL2 without `systemd` enabled and see `Could not connect: No such file or directory`, prefix the commands with `dbus-run-session --` (for example `dbus-run-session -- flatpak install --user SmartRSS-linux-x86_64.flatpak`).
+
+---
+
+### Option 2: Portable Archive (`SmartRSS-linux-x64.tar.gz`)
+
+The portable archive requires **GTK 3**, **WPE WebKit 2.0 (≥ 2.50)** (used by the embedded WebView), **libsecret**, **libepoxy**, and **Wayland** runtime libraries on your system.
+
+> **Note:** Distributions that do not ship WPE WebKit 2.50+ in their official repositories (such as Ubuntu 22.04 / 24.04) should use **Option 1 (Flatpak)** instead.
+
+1. Install runtime dependencies:
+
+   ```bash
+   # Debian (Testing / Sid)
+   sudo apt update
+   sudo apt install -y \
+     libgtk-3-0 libwpewebkit-2.0-1 libwpe-1.0-1 libwpebackend-fdo-1.0-1 \
+     libsecret-1-0 libepoxy0 libwayland-client0
+
+   # Arch Linux
+   # sudo pacman -S gtk3 wpewebkit libwpe wpebackend-fdo libsecret libepoxy wayland
+
+   # Fedora
+   # sudo dnf install gtk3 wpewebkit libwpe wpebackend-fdo libsecret libepoxy wayland
+   ```
+
+2. Extract and run `SmartRSS-linux-x64.tar.gz`:
+
+   ```bash
+   mkdir -p smartrss
+   tar -xzf SmartRSS-linux-x64.tar.gz -C smartrss
+   cd smartrss
+   chmod +x smartrss
+   ./smartrss
+   ```
 
 
 ## Font issues
