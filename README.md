@@ -43,7 +43,23 @@ The Flatpak bundle includes WPE WebKit and all required runtime libraries, so it
 
 ---
 
-### Option 2: Portable Archive (`SmartRSS-linux-x64.tar.gz`)
+### Option 2: AppImage
+
+The AppImage is self-contained (includes a relocatable WPE WebKit runtime and desktop integration) and works across distributions with glibc ≥ 2.39 (Ubuntu 24.04+, Fedora 40+, Debian 13+, Arch, SteamOS, etc.).
+
+1. Download `SmartRSS-<version>-x86_64.AppImage` from [Releases](https://github.com/VinsonGuo/SmartRSS-Linux/releases).
+2. Either open it with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) for desktop integration and automatic `.zsync` delta updates, or run it directly:
+
+   ```bash
+   chmod +x SmartRSS-*-x86_64.AppImage
+   ./SmartRSS-*-x86_64.AppImage
+   ```
+
+   *(If FUSE is unavailable on your system, pass `--appimage-extract-and-run`.)*
+
+---
+
+### Option 3: Portable Archive (`SmartRSS-linux-x64.tar.gz`)
 
 The portable archive requires **GTK 3**, **WPE WebKit 2.0 (≥ 2.50)** (used by the embedded WebView), **libsecret**, **libepoxy**, and **Wayland** runtime libraries on your system.
 

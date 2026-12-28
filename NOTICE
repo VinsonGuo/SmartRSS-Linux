@@ -1,0 +1,23 @@
+SmartRSS for Linux — AppImage packaging notice
+
+The SmartRSS application binary and assets in this AppImage are repackaged
+unchanged from the SmartRSS-linux-x64.tar.gz release asset published in
+https://github.com/VinsonGuo/SmartRSS-Linux.
+
+Copyright (c) Vinson Guo. Bundle-internal third-party notices ship with the
+application in data/flutter_assets/NOTICES.Z.
+
+What the AppImage packaging adds around the bundle:
+- AppDir layout: AppRun entry point, io.github.vinsonguo.SmartRSS.desktop,
+  multi-size hicolor icons generated from the bundle's icon.png, AppStream
+  metainfo, and Gear Lever .upd_info update metadata;
+- an `assets` symlink (AppDir/assets -> data/flutter_assets/assets) so the
+  binary's relative assets/images/icon.png lookup succeeds;
+- a relocatable WPE WebKit 2.54.6 runtime + helper executables
+  (WPENetworkProcess, WPEWebProcess, WPEGPUProcess) built from source with
+  WEBKIT_EXEC_PATH enabled, plus the Ubuntu 24.04 runtime library closure
+  (excluding host-ABI GPU/GL/DRM/Wayland/fontconfig libraries).
+
+The packaging scripts and workflows (packaging/, tools/, .github/workflows/)
+are MIT-licensed (see SPDX headers). Each release records the exact release
+tag and SHA-256 of SmartRSS-linux-x64.tar.gz in build-info.json.

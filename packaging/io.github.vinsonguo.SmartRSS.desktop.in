@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=SmartRSS
+GenericName=RSS Reader
+Comment=AI-powered RSS reader with sync across devices
+Exec=@EXEC@ %u
+Icon=io.github.vinsonguo.SmartRSS
+Terminal=false
+Categories=Network;News;Feed;
+Keywords=rss;feed;reader;sync;news;podcast;
+MimeType=x-scheme-handler/smartrss;x-scheme-handler/feedme;x-scheme-handler/folo;
+# The GtkApplication application-id baked into the upstream binary is
+# io.github.vinsonguo.SmartRSS (since v1.2.63); Wayland compositors match
+# the toplevel app-id against this file's name, and X11 against
+# StartupWMClass. Both must stay exactly this value or the window gets the
+# generic icon.
+StartupWMClass=io.github.vinsonguo.SmartRSS
+Version=1.1
