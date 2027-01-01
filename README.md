@@ -2,18 +2,19 @@
 
 This is the download repository for the Linux version of SmartRSS
 
-* [💻 Download for Linux](https://github.com/VinsonGuo/SmartRSS-Linux/releases)
-* [💻 Download for Windows](https://github.com/VinsonGuo/SmartRSS-Windows/releases)
-* [🍎 Download for iOS](https://apps.apple.com/app/smartrss-ai-rss-reader/id6749771900)
+* [🐧 Download on Flathub](https://flathub.org/en/apps/io.github.vinsonguo.SmartRSS)
+* [💻 Download for Linux (GitHub Releases)](https://github.com/VinsonGuo/SmartRSS-Linux/releases)
+* [💻 Download for Windows (Microsoft Store)](https://apps.microsoft.com/detail/9n4b5dxrkrm7)
+* [🍎 Download for iOS & macOS](https://apps.apple.com/app/smartrss-ai-rss-reader/id6749771900)
 * [🤖 Download for Android](https://play.google.com/store/apps/details?id=com.vinsonguo.flutter_rss_reader)
 
 ## Installation & Run
 
-### Option 1: Flatpak (Recommended)
+### Option 1: Flathub / Flatpak (Recommended)
 
-The Flatpak bundle includes WPE WebKit and all required runtime libraries, so it works across Ubuntu, Fedora, Arch, SteamOS, and other distributions without manually installing system libraries.
+The Flatpak package includes WPE WebKit and all required runtime libraries, so it works across Ubuntu, Fedora, Arch, SteamOS, and other distributions without manually installing system libraries.
 
-1. Make sure `flatpak` is installed and the Flathub remote is added (needed to fetch the GNOME Platform runtime):
+1. Make sure `flatpak` is installed and the Flathub remote is added:
 
    ```bash
    # Debian / Ubuntu
@@ -26,7 +27,14 @@ The Flatpak bundle includes WPE WebKit and all required runtime libraries, so it
    flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
    ```
 
-2. Download `SmartRSS-linux-x86_64.flatpak` from [Releases](https://github.com/VinsonGuo/SmartRSS-Linux/releases), then install and run it:
+2. Install and run directly from [Flathub](https://flathub.org/en/apps/io.github.vinsonguo.SmartRSS):
+
+   ```bash
+   flatpak install flathub io.github.vinsonguo.SmartRSS
+   flatpak run io.github.vinsonguo.SmartRSS
+   ```
+
+   Or, if you downloaded the standalone `SmartRSS-linux-x86_64.flatpak` bundle from [Releases](https://github.com/VinsonGuo/SmartRSS-Linux/releases):
 
    ```bash
    flatpak install --user SmartRSS-linux-x86_64.flatpak
@@ -36,7 +44,7 @@ The Flatpak bundle includes WPE WebKit and all required runtime libraries, so it
    To uninstall later:
 
    ```bash
-   flatpak uninstall --user io.github.vinsonguo.SmartRSS
+   flatpak uninstall io.github.vinsonguo.SmartRSS
    ```
 
    > **WSL2 note:** If you are running inside WSL2 without `systemd` enabled and see `Could not connect: No such file or directory`, prefix the commands with `dbus-run-session --` (for example `dbus-run-session -- flatpak install --user SmartRSS-linux-x86_64.flatpak`).
