@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: MIT
+#
+# Build and attach the Linux AppImage (with Gear Lever .zsync delta updates
+# and Sigstore provenance attestation) whenever a release is published, or
+# manually via workflow_dispatch.
+#
+# Never modifies release titles or notes; only uploads assets to the existing
+# release after assertions and a headless Ubuntu 24.04 smoke test pass.
+# Build and smoke jobs run with read-only permissions; only publish gets
+# write access. See PACKAGING.md.
+
+name: Build Linux AppImage
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to package (empty = latest release)'
+        type: string
+        default: ''
+      force:
+        description: 'Rebuild even if the release already has an AppImage asset'
+        type: boolean
+        default: false
+      publish:
+        description: 'Attach assets to the release (false = canary, build+smoke only)'
+        type: boolean
+        default: true
+
+concurrency:
+  group: build-appimage
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  context:
+    name: Resolve release target
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      should_build: ${{ steps.context.outputs.should_build }}
+      tag: ${{ steps.context.outputs.tag }}
+      version: ${{ steps.context.outputs.version }}
+    steps:
+      - name: Resolve tag and check existing AppImage asset
+        id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "release" ]; then
+            tag="$RELEASE_TAG"
+          elif [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
+          fi
+          version="${tag#v}"
+
+          should_build=true
+          assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" \
+            --jq '.assets[].name' 2>/dev/null || true)"
+          if grep -q '\.AppImage$' <<<"$assets" && [ "$INPUT_FORCE" != "true" ]; then
+            echo "Release ${tag} already has an AppImage asset; skipping (pass force=true to rebuild)."
+            should_build=false
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "should_build=$should_build"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag=$tag version=$version should_build=$should_build"
+
+  build:
+    name: Build AppImage
+    needs: context
+    if: needs.context.outputs.should_build == 'true'
+    # Build on Ubuntu 24.04 (glibc 2.39): replacing the tarball's incomplete
+    # libWPEWebKit with a relocatable WPE WebKit 2.54.6 build keeps the
+    # AppImage compatible with glibc >= 2.38/2.39 desktops (Ubuntu 24.04+,
+    # Fedora 40+, Debian 13+, Arch, etc.). The compiled WPE prefix is cached
+    # via actions/cache so warm builds take ~2 minutes.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Restore cached WPE WebKit stack
+        id: wpe-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/wpe-cache
+          key: wpewebkit-ubuntu-24.04-2.54.6-libwpe-1.16.2-fdo-1.14.3-execpath-v1
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils desktop-file-utils appstream imagemagick jq libpng-dev zlib1g-dev \
+            libegl1 libgles2 libgl1 \
+            bison cmake flex gperf meson ninja-build ruby \
+            libatk-bridge2.0-dev libatk1.0-dev libatspi2.0-dev libxcursor-dev \
+            libcolord-dev libdrm-dev libegl-dev libgles2-mesa-dev libudev-dev \
+            libxcomposite-dev libxdamage-dev libxfixes-dev libenchant-2-2 \
+            libenchant-2-dev libepoxy-dev libfontconfig1-dev libfreetype-dev \
+            libgcrypt20-dev libglib2.0-dev libgnutls28-dev \
+            libgstreamer-plugins-bad1.0-dev libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev libharfbuzz-dev libhyphen-dev \
+            libicu-dev liblcms2-dev libinput-dev libinput10 libjpeg-turbo8-dev \
+            libjson-glib-1.0-0 libpulse0 libsecret-1-dev libsecret-1-0 \
+            libsoup-3.0-0 libsoup-3.0-dev libsqlite3-dev libtasn1-6-dev \
+            libwayland-dev libwayland-server0 wayland-protocols libwebp-dev \
+            libwoff-dev libxkbcommon-dev libxml2-dev libxslt1-dev libgbm-dev \
+            squashfs-tools \
+            libgtk-3-0 libgstreamer-gl1.0-0 libgstreamer-plugins-base1.0-0 \
+            libgstreamer1.0-0 libharfbuzz-icu0 libhyphen0 \
+            x11-utils xvfb zsync
+
+      - name: Build AppImage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REPO: ${{ github.repository }}
+          SMARTRSS_REPO: ${{ github.repository }}
+          UPSTREAM_TAG: ${{ needs.context.outputs.tag }}
+          WPE_CACHE_DIR: ${{ github.workspace }}/build/wpe-cache
+        run: tools/build-appimage.sh "$UPSTREAM_TAG"
+
+      - name: Assert artifact
+        run: |
+          set -euo pipefail
+          appimage="$(ls dist/SmartRSS-*-x86_64.AppImage)"
+          upd_info="$(jq -r .upd_info dist/build-info.json)"
+          node tools/assert-appimage.mjs "$appimage" "$upd_info"
+          appstreamcli validate --no-net dist/io.github.vinsonguo.SmartRSS.metainfo.xml
+
+      - name: Pack artifact
+        run: tar -cf appimage-dist.tar dist
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: appimage-dist
+          path: appimage-dist.tar
+          if-no-files-found: error
+
+  smoke-2404:
+    name: Smoke test (Ubuntu 24.04, glibc 2.39)
+    needs: build
+    # Minimal Ubuntu 24.04 launch gate (no system GTK/WPE stack beyond host
+    # GL/fontconfig/Wayland libs). Proves the AppImage is self-contained and
+    # WPE WebKit helper spawning succeeds.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: appimage-dist
+
+      - name: Install smoke-test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgles2 libgl1 libfontconfig1 libgbm1 libwayland-client0 \
+            libwayland-egl1 libwayland-server0 x11-utils xvfb
+
+      - name: Smoke test extracted AppImage
+        run: |
+          set -euo pipefail
+          tar -xf appimage-dist.tar
+          appimage="$(ls dist/SmartRSS-*-x86_64.AppImage)"
+          xvfb-run -a tools/smoke-test-appimage.sh "$appimage"
+
+  publish:
+    name: Attach AppImage to release
+    needs: [context, smoke-2404]
+    if: ${{ needs.smoke-2404.result == 'success' && (github.event_name == 'release' || inputs.publish) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: appimage-dist
+
+      - name: Upload assets to existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.context.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tar -xf appimage-dist.tar
+          gh release upload "$TAG" \
+            dist/SmartRSS-*-x86_64.AppImage \
+            dist/SmartRSS-*-x86_64.AppImage.zsync \
+            dist/smartrss.png \
+            dist/io.github.vinsonguo.SmartRSS.metainfo.xml \
+            dist/SHA256SUMS \
+            dist/build-info.json \
+            --clobber
+
+      - name: Attest provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: dist/SmartRSS-*-x86_64.AppImage
+
+      - name: Verify uploaded assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.context.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p verify
+          gh release download "$TAG" --dir verify \
+            --pattern 'SmartRSS-*-x86_64.AppImage' \
+            --pattern 'SmartRSS-*-x86_64.AppImage.zsync' \
+            --pattern 'SHA256SUMS'
+          (cd verify && sha256sum -c SHA256SUMS)
